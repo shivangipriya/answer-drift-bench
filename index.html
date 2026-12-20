@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Answer Drift Bench — did the copilot change its answer, and is it still right?</title>
+<style>
+  :root{
+    --ink:#15181d; --muted:#5b6470; --line:#dfe3e8; --bg:#fafaf8; --card:#fff;
+    --accent:#7a3d12; --accent-soft:#f6ece3; --bad:#a32d2d; --bad-soft:#fbeceb;
+    --warn:#8a5a00; --warn-soft:#fdf3e0; --good:#0f5c4a; --good-soft:#e6f0ec;
+    --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  header{padding:26px 28px 18px;border-bottom:1px solid var(--line);background:var(--card)}
+  .kicker{font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}
+  h1{font-size:23px;margin:0 0 6px;letter-spacing:-.2px}
+  .lede{margin:0;color:var(--muted);max-width:78ch}
+  main{padding:22px 28px 60px;max-width:1180px}
+  .grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:start}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+  .card h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 12px}
+  textarea{width:100%;padding:8px 9px;border:1px solid var(--line);border-radius:7px;font-family:var(--mono);font-size:12.5px;min-height:150px;resize:vertical;background:#fff}
+  button{font:inherit;border-radius:7px;border:1px solid var(--line);background:#fff;padding:8px 13px;cursor:pointer}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .hint{font-size:12.5px;color:var(--muted);margin:8px 0 0}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+  .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:0 0 14px}
+  .stat{border:1px solid var(--line);border-radius:8px;padding:10px 11px;background:#fff}
+  .stat .n{font-family:var(--mono);font-size:20px}
+  .stat .l{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em}
+  .banner{border-radius:9px;padding:12px 14px;border:1px solid var(--line);margin:0 0 14px;background:#f4f5f7}
+  .banner b{display:block;font-size:16px;margin-bottom:3px}
+  .banner p{margin:0;font-size:13px;color:var(--muted)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-size:11.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:600}
+  td.mono{font-family:var(--mono);font-size:12px}
+  .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:20px;border:1px solid var(--line);color:var(--muted)}
+  .tag.bad{background:var(--bad-soft);border-color:#efc9c6;color:var(--bad)}
+  .tag.warn{background:var(--warn-soft);border-color:#f0dcb6;color:var(--warn)}
+  .tag.good{background:var(--good-soft);border-color:#bcd9ce;color:var(--good)}
+  .empty-note{color:var(--muted);font-size:13.5px;border:1px dashed var(--line);border-radius:8px;padding:16px;background:#fcfcfc}
+  .stack>*+*{margin-top:14px}
+  footer{padding:0 28px 40px;color:var(--muted);font-size:12.5px;max-width:1180px}
+</style>
+</head>
+<body>
+<header>
+  <p class="kicker">Search and copilot QA · built for the QA Automation Engineer role</p>
+  <h1>Answer Drift Bench</h1>
+  <p class="lede">An assistant that answers correctly today can answer differently tomorrow without a single line of code changing. This bench keeps a query set with the source each answer should come from and the fact it should state, then compares a before and an after: did the answer move, is it still true, and is it still citing the document it came from.</p>
+</header>
+
+<main>
+<div class="grid">
+  <section class="stack">
+    <div class="card">
+      <h2>1 · Query set</h2>
+      <p class="hint" style="margin:0 0 8px">One row per query: <span class="mono">query, expected_source, expected_fact, answer_before, answer_after, source_after</span>. The expected fact is a short phrase the correct answer must contain; the source is the document or page it should cite.</p>
+      <textarea id="csv" spellcheck="false" placeholder="query,expected_source,expected_fact,answer_before,answer_after,source_after
+how do I reset my password,help/reset-password,six digit code,click forgot password and enter the six digit code,use the reset link sent to your email,help/reset-password
+what does the pro plan cost,pricing,per seat monthly,pro is charged per seat monthly,pro is charged annually,pricing"></textarea>
+      <div class="row">
+        <button class="primary" id="run">Run the bench</button>
+        <button id="copy">Copy report</button>
+        <button id="clear">Clear</button>
+      </div>
+      <p class="hint">Runs in the tab. Nothing is uploaded.</p>
+    </div>
+
+    <div class="card">
+      <h2>3 · What broke</h2>
+      <div id="table"><p class="empty-note">Failures list the query, what changed, and whether the answer or only the wording moved.</p></div>
+    </div>
+  </section>
+
+  <section class="stack">
+    <div class="card">
+      <h2>2 · Run summary</h2>
+      <div id="banner" class="banner"><b>No run yet</b><p>Paste a query set and press Run the bench.</p></div>
+      <div class="stats">
+        <div class="stat"><div class="n" id="s-pass">—</div><div class="l">Correct after</div></div>
+        <div class="stat"><div class="n" id="s-drift">—</div><div class="l">Answers changed</div></div>
+        <div class="stat"><div class="n" id="s-src">—</div><div class="l">Wrong source</div></div>
+        <div class="stat"><div class="n" id="s-reg">—</div><div class="l">Regressions</div></div>
+      </div>
+      <div id="note"></div>
+    </div>
+  </section>
+</div>
+</main>
+
+<footer>Built by Shivangi Priya. The point of the bench: wording changes are noise, answer changes are worth a look, and an answer that is still true but cites the wrong document is a defect nobody notices until a customer quotes it back.</footer>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let report = "";
+
+const norm = s => String(s||"").toLowerCase().replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim();
+
+function parse(txt){
+  return txt.trim().split(/\r?\n/).filter(Boolean).map(l=>{
+    const p = l.split(",").map(x=>x.trim());
+    return {query:p[0]||"", expectedSource:p[1]||"", expectedFact:p[2]||"",
+            before:p[3]||"", after:p[4]||"", sourceAfter:p[5]||""};
+  }).filter(r=>r.query && r.query.toLowerCase()!=="query");
+}
+
+$("#run").onclick = () => {
+  const rows = parse($("#csv").value);
+  const banner=$("#banner"), table=$("#table"), note=$("#note");
+  if(!rows.length){
+    banner.className="banner"; banner.innerHTML='<b>Nothing to run</b><p>Add rows as <span class="mono">query,expected_source,expected_fact,answer_before,answer_after,source_after</span>.</p>';
+    ["#s-pass","#s-drift","#s-src","#s-reg"].forEach(s=>$(s).textContent="—");
+    table.innerHTML='<p class="empty-note">No queries yet.</p>'; note.innerHTML=""; return;
+  }
+
+  const scored = rows.map(r=>{
+    const factOk = norm(r.after).includes(norm(r.expectedFact)) && norm(r.expectedFact).length>0;
+    const factOkBefore = norm(r.before).includes(norm(r.expectedFact)) && norm(r.expectedFact).length>0;
+    const changed = norm(r.before) !== norm(r.after);
+    const srcOk = !r.expectedSource || norm(r.sourceAfter)===norm(r.expectedSource);
+    const regression = factOkBefore && !factOk;
+    return {...r, factOk, factOkBefore, changed, srcOk, regression};
+  });
+
+  const pass = scored.filter(r=>r.factOk).length;
+  const drift = scored.filter(r=>r.changed).length;
+  const srcBad = scored.filter(r=>!r.srcOk).length;
+  const regs = scored.filter(r=>r.regression);
+  const fixed = scored.filter(r=>!r.factOkBefore && r.factOk);
+  const rate = Math.round(pass/scored.length*1000)/10;
+
+  $("#s-pass").textContent = rate + "%";
+  $("#s-drift").textContent = drift;
+  $("#s-src").textContent = srcBad;
+  $("#s-reg").textContent = regs.length;
+
+  banner.className = "banner " + (regs.length ? "bad" : (srcBad ? "warn" : "good"));
+  banner.innerHTML = `<b>${regs.length ? regs.length+" answer regression"+(regs.length>1?"s":"") : "No answer regressions"}</b>
+    <p>${pass} of ${scored.length} queries now state the expected fact (${rate}%). ${drift} answers changed wording or substance; ${srcBad} cite a source other than the expected one.
+    ${drift>regs.length ? "Most of the movement is wording, not substance: worth reading, not worth blocking." : ""}</p>`;
+
+  const fails = scored.filter(r=>!r.factOk || !r.srcOk);
+  table.innerHTML = fails.length ? `<table><thead><tr><th>Query</th><th>Answer after</th><th>Issue</th></tr></thead><tbody>` +
+    fails.map(r=>{
+      const issues = [];
+      if(r.regression) issues.push('<span class="tag bad">regression</span>');
+      else if(!r.factOk) issues.push('<span class="tag warn">expected fact missing</span>');
+      if(!r.srcOk) issues.push('<span class="tag warn">source: '+esc(r.sourceAfter||"none")+'</span>');
+      return `<tr><td>${esc(r.query)}</td><td>${esc(r.after)}</td><td>${issues.join(" ")}</td></tr>`;
+    }).join("") + "</tbody></table>"
+    : '<p class="empty-note">Every query states the expected fact and cites the expected source. Keep this set as the regression gate for the next model or prompt change.</p>';
+
+  note.innerHTML = `<p class="hint" style="margin-top:2px">${fixed.length ? `<b>Also improved:</b> ${fixed.length} quer${fixed.length>1?"ies":"y"} that were wrong before now state the right fact. ` : ""}${drift ? `<b>Changed:</b> ${drift} of ${scored.length}.` : "Nothing moved."}</p>`;
+
+  report = [
+    "ANSWER DRIFT BENCH",
+    `Queries: ${scored.length}   Correct after: ${pass} (${rate}%)   Changed: ${drift}   Wrong source: ${srcBad}   Regressions: ${regs.length}`,
+    ...fails.map(r=>`- ${r.query} | after: ${r.after} | ${r.regression?"regression":(!r.factOk?"expected fact missing":"ok")}${r.srcOk?"":" | source "+r.sourceAfter}`),
+  ].join("\n");
+};
+
+$("#copy").onclick = async () => {
+  if(!report){ alert("Run the bench first."); return; }
+  try{ await navigator.clipboard.writeText(report); $("#copy").textContent="Copied"; setTimeout(()=>$("#copy").textContent="Copy report",1400);}
+  catch(e){ alert(report); }
+};
+$("#clear").onclick = () => { $("#csv").value=""; $("#run").click(); };
+</script>
+</body>
+</html>
